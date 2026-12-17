@@ -24,13 +24,13 @@ The configuration file is **public trust material**, never wallet secrets. Suppl
 }
 ```
 
-Obtain the exact HTTPS issuer realm, public signing JWKS, RP registered IDs, certificate SAN/DNS, HTTPS origin/response URI and SHA-256 pin from the actual provider and RP registration. The issuer host must exactly match `-PwalletLoginHost`; issuer and RP URI, public RSA key parameters, RP DNS and pin are validated. Redirects and trust-all TLS are not enabled. Trust is never inferred from provider transactions or unsigned context. With no trust file, native account disclosure/signup is unavailable and fails closed; the wallet-login path may still operate when the provider returns the existing login-only context.
+Obtain the exact HTTPS issuer realm, public signing JWKS, RP registered IDs, certificate SAN/DNS, HTTPS origin/response URI and SHA-256 pin from the actual provider and RP registration. The issuer's exact HTTPS origin, including its port, must match `-PwalletLoginHost` and `-PwalletLoginPort`; issuer and RP URI, public RSA key parameters, RP DNS and pin are validated. The qualification App Link filter binds the configured host and `/realms/` path; Android association JSON is served at that host's standard HTTPS `/.well-known/assetlinks.json` route on port 443, independently of the service port. For the adopted Keycloak #73 service origin, configure `-PwalletLoginHost=ben-x260.tailca8b51.ts.net -PwalletLoginPort=8443`. Redirects and trust-all TLS are not enabled. Trust is never inferred from provider transactions or unsigned context. With no trust file, native account disclosure/signup is unavailable and fails closed; the wallet-login path may still operate when the provider returns the existing login-only context.
 
 Build an **offline, unconfigured** candidate only with explicit opt-in:
 
 ```sh
 ./gradlew :apps:android-wallet-client:assembleQualificationDebug \
-  -PwalletLoginHost=ben-x260.tailca8b51.ts.net -PwalletLoginPort=443 \
+  -PwalletLoginHost=ben-x260.tailca8b51.ts.net -PwalletLoginPort=8443 \
   -PwalletQualificationOffline=true
 ```
 
@@ -40,7 +40,7 @@ Build/test without booting an emulator:
 
 ```sh
 ./gradlew --no-daemon --dependency-verification=strict \
-  -PwalletLoginHost=ben-x260.tailca8b51.ts.net -PwalletLoginPort=443 \
+  -PwalletLoginHost=ben-x260.tailca8b51.ts.net -PwalletLoginPort=8443 \
   -PwalletQualificationOffline=true \
   :apps:android-wallet-client:testQualificationDebugUnitTest \
   :apps:android-wallet-client:testStandardDebugUnitTest \

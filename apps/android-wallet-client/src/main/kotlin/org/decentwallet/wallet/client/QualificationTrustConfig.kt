@@ -30,23 +30,28 @@ data class QualificationTrustConfig internal constructor(
         private val rsaFields = setOf("kid", "kty", "use", "alg", "n", "e", "key_ops")
         private val privateFields = setOf("d", "p", "q", "dp", "dq", "qi", "oth")
 
-        fun load(assets: Map<String, ByteArray>, providerHost: String): QualificationTrustConfig? =
-            assets["trust_config.json"]?.let { parse(it, providerHost) }
+        fun load(assets: Map<String, ByteArray>, providerOrigin: String): QualificationTrustConfig? =
+            assets["trust_config.json"]?.let { parse(it, providerOrigin) }
 
-        fun parse(text: String, providerHost: String): QualificationTrustConfig =
-            parse(text.toByteArray(StandardCharsets.UTF_8), providerHost)
+        fun parse(text: String, providerOrigin: String): QualificationTrustConfig =
+            parse(text.toByteArray(StandardCharsets.UTF_8), providerOrigin)
 
-        fun parse(bytes: ByteArray, providerHost: String): QualificationTrustConfig {
+        fun parse(bytes: ByteArray, providerOrigin: String): QualificationTrustConfig {
             require(bytes.isNotEmpty() && bytes.size <= MAX_CONFIG_BYTES) { "invalid qualification trust config" }
+            val expectedOrigin = URI(providerOrigin)
+            require(httpsOriginKey(expectedOrigin) != null && expectedOrigin.rawPath.isNullOrEmpty() &&
+                expectedOrigin.rawQuery == null && expectedOrigin.rawFragment == null) {
+                "configured provider origin must be canonical HTTPS"
+            }
             val root = StrictQualificationJson.parse(bytes) as? Map<*, *> ?: invalidConfig()
             require(root.keys == setOf("keycloak_display_name", "issuer", "issuer_jwks", "rp")) { "invalid qualification trust config fields" }
             val displayName = configured(root["keycloak_display_name"], "keycloak_display_name")
             val issuer = configured(root["issuer"], "issuer")
             val issuerUri = URI(issuer)
-            require(issuerUri.scheme == "https" && issuerUri.host == providerHost && issuerUri.rawUserInfo == null &&
-                issuerUri.rawQuery == null && issuerUri.rawFragment == null && (issuerUri.port == -1 || issuerUri.port == 443) &&
+            require(sameHttpsOrigin(issuerUri, expectedOrigin) && issuerUri.rawUserInfo == null &&
+                issuerUri.rawQuery == null && issuerUri.rawFragment == null &&
                 issuerUri.rawPath.matches(Regex("/realms/[A-Za-z0-9][A-Za-z0-9._-]{0,62}"))) {
-                "qualification issuer must exactly match configured HTTPS provider realm"
+                "qualification issuer must exactly match configured HTTPS provider origin"
             }
             val jwks = root["issuer_jwks"] as? Map<*, *> ?: invalidConfig()
             require(jwks.keys == setOf("keys")) { "invalid issuer JWKS" }
@@ -77,14 +82,17 @@ data class QualificationTrustConfig internal constructor(
             require(clientId == "x509_san_dns:$dns") { "RP client ID must bind its registered DNS name" }
             val origin = configured(rp["origin"], "rp.origin")
             val originUri = URI(origin)
-            require(originUri.scheme == "https" && originUri.host == dns && originUri.rawUserInfo == null &&
-                originUri.rawPath.isNullOrEmpty() && originUri.rawQuery == null && originUri.rawFragment == null &&
-                (originUri.port == -1 || originUri.port == 443)) { "RP origin must be its exact HTTPS DNS origin" }
+            require(sameHttpsOrigin(originUri, dns) && isSupportedRpPort(originUri) &&
+                originUri.rawPath.isNullOrEmpty() && originUri.rawQuery == null && originUri.rawFragment == null) {
+                "RP origin must be its exact HTTPS DNS origin"
+            }
             val responseUri = configured(rp["response_uri"], "rp.response_uri")
             val response = URI(responseUri)
-            require(response.scheme == "https" && response.host == dns && response.rawUserInfo == null &&
-                response.rawPath != null && response.rawPath.isNotEmpty() && '%' !in response.rawPath && response.rawQuery == null && response.rawFragment == null &&
-                (response.port == -1 || response.port == 443)) { "RP response URI must stay at its registered HTTPS DNS origin" }
+            require(sameHttpsOrigin(response, originUri) && isSupportedRpPort(response) &&
+                response.rawPath != null && response.rawPath.isNotEmpty() && '%' !in response.rawPath &&
+                response.rawQuery == null && response.rawFragment == null) {
+                "RP response URI must stay at its registered HTTPS DNS origin"
+            }
             val pin = configured(rp["trust_anchor_sha256"], "rp.trust_anchor_sha256")
             require(pin.matches(Regex("[0-9a-f]{64}"))) { "invalid lowercase SHA-256 certificate pin" }
             val rpClient = configured(rp["rp_client_id"], "rp.rp_client_id")
@@ -111,6 +119,26 @@ data class QualificationTrustConfig internal constructor(
                 }
                 return BigInteger(1, bytes)
             } finally { bytes.fill(0) }
+        }
+
+        private fun sameHttpsOrigin(uri: URI, expected: URI): Boolean =
+            httpsOriginKey(uri) != null && httpsOriginKey(uri) == httpsOriginKey(expected)
+
+        private fun sameHttpsOrigin(uri: URI, expectedHost: String): Boolean =
+            httpsOriginKey(uri) != null && uri.host.equals(expectedHost, ignoreCase = true)
+
+        private fun isSupportedRpPort(uri: URI): Boolean = uri.port == -1 || uri.port == 443 || uri.port == 8443
+
+        private fun httpsOriginKey(uri: URI): String? {
+            if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null) return null
+            val host = uri.host ?: return null
+            val port = uri.port
+            if (port != -1 && port !in 1..65535) return null
+            val authority = uri.rawAuthority ?: return null
+            val authorityHost = if (port == -1) authority else authority.removeSuffix(":$port")
+            if (!authorityHost.equals(host, ignoreCase = true)) return null
+            val effectivePort = if (port == -1 || port == 443) 443 else port
+            return "${host.lowercase(java.util.Locale.ROOT)}:$effectivePort"
         }
 
         private fun invalidConfig(): Nothing = throw IllegalArgumentException("invalid qualification trust config")
