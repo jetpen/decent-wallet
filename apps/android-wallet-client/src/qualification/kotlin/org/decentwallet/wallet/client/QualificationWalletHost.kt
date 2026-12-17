@@ -17,7 +17,6 @@ import android.widget.TextView
 import org.decentwallet.wallet.android.AndroidWallet
 import org.decentwallet.wallet.android.WalletSession
 import java.io.InputStream
-import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.Executors
 
@@ -32,10 +31,9 @@ class QualificationWalletHostApplication : Application(), WalletLoginHost {
     override fun nativeDisclosureTrust(activity: Activity): NativeDisclosureTrustConfig? {
         trustConfig?.let { return it }
         return try {
-            val host = URI(BuildConfig.WALLET_LOGIN_ORIGIN).host ?: return null
             val bytes = assets.open(TRUST_CONFIG_ASSET).use { it.readBounded(MAX_TRUST_CONFIG_BYTES) }
             try {
-                QualificationTrustConfig.parse(bytes, host).toNativeDisclosureTrustConfig().also { trustConfig = it }
+                QualificationTrustConfig.parse(bytes, BuildConfig.WALLET_LOGIN_ORIGIN).toNativeDisclosureTrustConfig().also { trustConfig = it }
             } finally {
                 bytes.fill(0)
             }

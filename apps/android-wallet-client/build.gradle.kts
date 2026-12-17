@@ -5,6 +5,7 @@ import org.gradle.api.tasks.OutputDirectory
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.Locale
 
 plugins {
     id("com.android.application")
@@ -18,6 +19,20 @@ require(walletLoginHost.length <= 253 && walletLoginHost.matches(Regex("[A-Za-z0
 val walletLoginPort = providers.gradleProperty("walletLoginPort").orElse("443").get().toIntOrNull()
 require(walletLoginPort != null && walletLoginPort in 1..65535) { "walletLoginPort must be a TCP port" }
 val walletLoginOriginPort = if (walletLoginPort == 443) "" else ":$walletLoginPort"
+val walletLoginOrigin = "https://$walletLoginHost$walletLoginOriginPort"
+val walletLoginUri = URI(walletLoginOrigin)
+fun httpsOriginKey(uri: URI): String? {
+    if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null) return null
+    val host = uri.host ?: return null
+    val port = uri.port
+    if (port != -1 && port !in 1..65535) return null
+    val authority = uri.rawAuthority ?: return null
+    val authorityHost = if (port == -1) authority else authority.removeSuffix(":$port")
+    if (!authorityHost.equals(host, ignoreCase = true)) return null
+    val effectivePort = if (port == -1 || port == 443) 443 else port
+    return "${host.lowercase(Locale.ROOT)}:$effectivePort"
+}
+
 val qualificationSourceRevision = providers.provider {
     val process = ProcessBuilder("git", "rev-parse", "HEAD")
         .directory(rootProject.projectDir)
@@ -84,8 +99,9 @@ val prepareQualificationTrustConfig = tasks.register("prepareQualificationTrustC
         value(values["keycloak_display_name"], "keycloak_display_name")
         val issuerText = value(values["issuer"], "issuer")
         val issuer = URI(issuerText)
-        require(issuer.scheme == "https" && issuer.host == walletLoginHost && issuer.rawUserInfo == null && issuer.rawQuery == null && issuer.rawFragment == null &&
-            issuer.rawPath.matches(Regex("/realms/[A-Za-z0-9][A-Za-z0-9._-]{0,62}"))) { "issuer must be the exact configured HTTPS Keycloak realm" }
+        require(httpsOriginKey(issuer) != null && httpsOriginKey(issuer) == httpsOriginKey(walletLoginUri) &&
+            issuer.rawQuery == null && issuer.rawFragment == null &&
+            issuer.rawPath.matches(Regex("/realms/[A-Za-z0-9][A-Za-z0-9._-]{0,62}"))) { "issuer must be the exact configured HTTPS Keycloak realm origin" }
         val jwks = values["issuer_jwks"] as? Map<*, *> ?: error("issuer_jwks must be a public object")
         require(jwks.keys == setOf("keys")) { "issuer_jwks has invalid fields" }
         val keys = jwks["keys"] as? List<*> ?: error("issuer_jwks.keys must be an array")
@@ -117,11 +133,16 @@ val prepareQualificationTrustConfig = tasks.register("prepareQualificationTrustC
         }
         require(value(rp["client_id"], "rp.client_id") == "x509_san_dns:$dns") { "RP client ID must match DNS registration" }
         val origin = URI(value(rp["origin"], "rp.origin"))
-        require(origin.scheme == "https" && origin.host == dns && origin.rawUserInfo == null && origin.rawPath.isNullOrEmpty() && origin.rawQuery == null && origin.rawFragment == null && (origin.port == -1 || origin.port == 443)) {
+        val originKey = httpsOriginKey(origin)
+        require(originKey != null && origin.host.equals(dns, ignoreCase = true) &&
+            (origin.port == -1 || origin.port == 443 || origin.port == 8443) && origin.rawPath.isNullOrEmpty() &&
+            origin.rawQuery == null && origin.rawFragment == null) {
             "RP origin must be its exact HTTPS DNS origin"
         }
         val response = URI(value(rp["response_uri"], "rp.response_uri"))
-        require(response.scheme == "https" && response.host == dns && response.rawUserInfo == null && !response.rawPath.isNullOrEmpty() && '%' !in response.rawPath && response.rawQuery == null && response.rawFragment == null && (response.port == -1 || response.port == 443)) {
+        require(httpsOriginKey(response) == originKey && response.host.equals(dns, ignoreCase = true) &&
+            (response.port == -1 || response.port == 443 || response.port == 8443) &&
+            !response.rawPath.isNullOrEmpty() && '%' !in response.rawPath && response.rawQuery == null && response.rawFragment == null) {
             "RP response URI must be HTTPS at its registered DNS origin"
         }
         require(value(rp["trust_anchor_sha256"], "rp.trust_anchor_sha256").matches(Regex("[0-9a-f]{64}"))) { "RP trust pin must be lowercase SHA-256 hex" }
@@ -145,7 +166,7 @@ android {
         manifestPlaceholders["walletLoginLabel"] = "Decent Wallet Login"
         manifestPlaceholders["walletApplicationClass"] = ".DebugWalletLoginApplication"
         manifestPlaceholders["walletLoginActivityClass"] = ".WalletLoginActivity"
-        buildConfigField("String", "WALLET_LOGIN_ORIGIN", "\"https://$walletLoginHost$walletLoginOriginPort\"")
+        buildConfigField("String", "WALLET_LOGIN_ORIGIN", "\"$walletLoginOrigin\"")
         buildConfigField("boolean", "WALLET_DEBUG_TLS_ENABLED", "false")
     }
     flavorDimensions += "host"

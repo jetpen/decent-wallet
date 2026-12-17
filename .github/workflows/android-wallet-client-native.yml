@@ -49,7 +49,7 @@ jobs:
       - name: Run host tests, Android-test compilation, lint, and qualification build
         run: >-
           ./gradlew --no-daemon --dependency-verification=strict
-          -PwalletLoginHost=login.example.com -PwalletLoginPort=443
+          -PwalletLoginHost=login.example.com -PwalletLoginPort=8443
           -PwalletQualificationOffline=true
           :apps:android-wallet-client:testStandardDebugUnitTest
           :apps:android-wallet-client:testQualificationDebugUnitTest
